@@ -31,6 +31,13 @@ const api: ToolboxApi = {
     inspect: id => ipcRenderer.invoke('workspace-kits:inspect', id),
     open: id => ipcRenderer.invoke('workspace-kits:open', id)
   },
+  dedupe: {
+    pickFolder: () => ipcRenderer.invoke('dedupe:pick-folder'),
+    plan: (jobId, input) => ipcRenderer.invoke('dedupe:plan', jobId, input),
+    progress: jobId => ipcRenderer.invoke('dedupe:progress', jobId),
+    cancel: jobId => ipcRenderer.invoke('dedupe:cancel', jobId),
+    execute: input => ipcRenderer.invoke('dedupe:execute', input)
+  },
   powerBattery: { read: () => ipcRenderer.invoke('power-battery:read') },
   reminders: {list:()=>ipcRenderer.invoke('reminders:list'),add:input=>ipcRenderer.invoke('reminders:add',input),remove:id=>ipcRenderer.invoke('reminders:remove',id)},
   projects: { pickFolder: () => ipcRenderer.invoke('projects:pick-folder'), list: path => ipcRenderer.invoke('projects:list', path), fetch:path => ipcRenderer.invoke('projects:fetch',path) },

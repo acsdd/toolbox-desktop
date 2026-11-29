@@ -19,6 +19,7 @@ const GROUPS = [
       'system',
       'network-checks',
       'disk-explorer',
+      'dedupe',
       'configuration',
       'clipboard',
       'organizer',

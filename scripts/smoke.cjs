@@ -5,7 +5,7 @@
  * renderer, and verifies each tool plus the security-sensitive vault behaviour.
  * Run with: npm run smoke
  */
-const { app, BrowserWindow, clipboard } = require('electron')
+const { app, BrowserWindow, clipboard, dialog } = require('electron')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -34,6 +34,17 @@ fs.writeFileSync(path.join(fileDir, 'image.png'), 'smoke')
 fs.mkdirSync(path.join(fileDir, 'nested'))
 
 const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolbox-smoke-backup-'))
+
+const dedupeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolbox-smoke-dedupe-'))
+const dedupeFirstPath = path.join(dedupeDir, 'a-source.bin')
+const dedupeSecondPath = path.join(dedupeDir, 'b-copy.bin')
+const dedupeSecretPath = path.join(dedupeDir, '.env')
+const dedupePayload = Buffer.from('Toolbox exact-duplicate smoke fixture\n'.repeat(4096))
+fs.writeFileSync(dedupeFirstPath, dedupePayload)
+fs.writeFileSync(dedupeSecondPath, dedupePayload)
+fs.writeFileSync(dedupeSecretPath, dedupePayload)
+
+const expectedToolCount = 26
 
 require('../out/main/index.js')
 
@@ -1518,6 +1529,189 @@ async function main() {
   const menuClipboard = await clipboard.readText()
   win.hide()
 
+  const originalShowOpenDialog = dialog.showOpenDialog
+  let dedupePickerCalls = 0
+  dialog.showOpenDialog = async (...args) => {
+    if (args[1]?.title === 'Choose a folder to deduplicate') {
+      dedupePickerCalls++
+      return { canceled: false, filePaths: [dedupeDir] }
+    }
+    return originalShowOpenDialog.apply(dialog, args)
+  }
+
+  let dedupePlanUi = {}
+  let dedupePlanFiles = {}
+  let dedupeExecuteUi = {}
+  const dedupeInode = (filePath) => fs.existsSync(filePath)
+    ? fs.statSync(filePath, { bigint: true }).ino
+    : null
+  const dedupeIdentity = (filePath) => {
+    const stats = fs.statSync(filePath, { bigint: true })
+    return {
+      dev: stats.dev.toString(),
+      ino: stats.ino.toString(),
+      nlink: stats.nlink.toString()
+    }
+  }
+  const dedupePlanIdentities = {
+    source: dedupeIdentity(dedupeFirstPath),
+    alias: dedupeIdentity(dedupeSecondPath),
+    secret: dedupeIdentity(dedupeSecretPath)
+  }
+  try {
+    dedupePlanUi = await win.webContents.executeJavaScript(`(async () => {
+      const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const waitFor = async (predicate, timeout = 10000) => {
+        const started = Date.now()
+        while (Date.now() - started < timeout) {
+          if (predicate()) return true
+          await delay(100)
+        }
+        return false
+      }
+      const button = (label) => [...document.querySelectorAll('.dedupe-tool button')].find(
+        (item) => item.textContent?.trim() === label
+      )
+      const result = { cardFound: false, errors: [] }
+
+      document.querySelector('.back-button')?.click()
+      await delay(350)
+      document.querySelectorAll('.home-switch button')[0]?.click()
+      await delay(350)
+      const card = [...document.querySelectorAll('.tool-card')].find(
+        (item) => item.querySelector('h3')?.textContent === 'Dedupe'
+      )
+      result.cardFound = Boolean(card)
+      if (!card) return result
+      card.click()
+      await delay(500)
+      result.toolOpened = Boolean(document.querySelector('.dedupe-tool'))
+
+      button('Choose folder')?.click()
+      result.folderSelected = await waitFor(() =>
+        document.querySelector('.dedupe-folder')?.textContent === ${JSON.stringify(dedupeDir)}
+      )
+      const stability = document.querySelector('.dedupe-stability input')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      const setStability = async (value) => {
+        setter?.call(stability, value)
+        stability?.dispatchEvent(new Event('input', { bubbles: true }))
+        await delay(100)
+      }
+
+      await setStability('')
+      button('Find exact duplicates')?.click()
+      await delay(100)
+      result.stabilityErrorAssociated = stability?.getAttribute('aria-invalid') === 'true' &&
+        document.getElementById(stability?.getAttribute('aria-describedby') ?? '')?.getAttribute('role') === 'alert'
+      result.stabilityErrorFocused = document.activeElement === stability
+
+      await setStability('0')
+      const findButton = button('Find exact duplicates')
+      findButton?.click()
+      await delay(0)
+      const progressPanel = document.querySelector('.dedupe-progress-panel')
+      result.progressAbsentOrNotLive = !progressPanel || !progressPanel.hasAttribute('aria-live')
+      result.planReady = await waitFor(() => Boolean(document.querySelector('#dedupe-review-heading')))
+      if (!result.planReady) {
+        result.errorText = document.querySelector('.dedupe-error')?.textContent ?? ''
+        result.errors = window.__smokeErrors
+        return result
+      }
+      await delay(80)
+      result.planFocused = document.activeElement?.id === 'dedupe-summary-heading'
+      result.readOnlyPlan = Boolean(document.querySelector('.dedupe-read-only'))
+      const stats = [...document.querySelectorAll('.dedupe-stats strong')].map((item) => item.textContent?.trim() ?? '')
+      result.groupCount = stats[0]
+      result.aliasCount = stats[1]
+      result.logicalBytes = stats[2]
+      result.excludedSecret = /1 secret or settings files excluded/.test(document.querySelector('.dedupe-tool')?.textContent ?? '')
+      result.groupRegionFocusable = document.querySelector('.dedupe-group-list')?.tabIndex === 0 &&
+        document.querySelector('.dedupe-group-list')?.getAttribute('role') === 'region'
+      result.selectedByDefault = document.querySelector('.dedupe-group-select input')?.checked === true
+      result.sourcePath = document.querySelector('.dedupe-path-block code')?.textContent ?? ''
+      document.querySelector('.dedupe-group-foot summary')?.click()
+      await delay(50)
+      result.aliasPath = document.querySelector('.dedupe-alias-list code')?.textContent ?? ''
+      result.aliasRegionFocusable = document.querySelector('.dedupe-alias-list')?.tabIndex === 0 &&
+        document.querySelector('.dedupe-alias-list')?.getAttribute('role') === 'region' &&
+        Boolean(document.querySelector('.dedupe-alias-list')?.getAttribute('aria-label'))
+      result.executeInitiallyDisabled = button('Link selected duplicates')?.disabled === true
+      result.errors = window.__smokeErrors
+      return result
+    })()`)
+
+    dedupePlanFiles = {
+      bothExist: fs.existsSync(dedupeFirstPath) && fs.existsSync(dedupeSecondPath),
+      stillSeparate: dedupeInode(dedupeFirstPath) !== dedupeInode(dedupeSecondPath),
+      contentPreserved: fs.existsSync(dedupeFirstPath) && fs.existsSync(dedupeSecondPath) &&
+        fs.readFileSync(dedupeFirstPath).equals(dedupePayload) &&
+        fs.readFileSync(dedupeSecondPath).equals(dedupePayload),
+      secretExists: fs.existsSync(dedupeSecretPath),
+      secretStillSeparate: dedupeInode(dedupeSecretPath) !== dedupeInode(dedupeFirstPath),
+      identitiesUnchanged:
+        JSON.stringify(dedupeIdentity(dedupeFirstPath)) === JSON.stringify(dedupePlanIdentities.source) &&
+        JSON.stringify(dedupeIdentity(dedupeSecondPath)) === JSON.stringify(dedupePlanIdentities.alias) &&
+        JSON.stringify(dedupeIdentity(dedupeSecretPath)) === JSON.stringify(dedupePlanIdentities.secret)
+    }
+
+    dedupeExecuteUi = await win.webContents.executeJavaScript(`(async () => {
+      const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const waitFor = async (predicate, timeout = 10000) => {
+        const started = Date.now()
+        while (Date.now() - started < timeout) {
+          if (predicate()) return true
+          await delay(100)
+        }
+        return false
+      }
+      const button = (label) => [...document.querySelectorAll('.dedupe-tool button')].find(
+        (item) => item.textContent?.trim() === label
+      )
+      const result = { errors: [] }
+      const linkButton = button('Link selected duplicates')
+      result.initiallyDisabled = linkButton?.disabled === true
+      document.querySelector('.dedupe-confirmation input')?.click()
+      await delay(100)
+      result.enabledAfterConfirmation = linkButton?.disabled === false
+      linkButton?.click()
+      await delay(50)
+      result.cancelFocusedDuringExecution = document.activeElement?.textContent?.trim() === 'Cancel'
+      result.resultReady = await waitFor(() =>
+        document.querySelector('#dedupe-result-heading')?.textContent === 'Selected groups verified'
+      )
+      await delay(80)
+      result.resultFocused = document.activeElement?.id === 'dedupe-result-heading'
+      result.resultTitle = document.querySelector('#dedupe-result-heading')?.textContent ?? ''
+      result.resultText = document.querySelector('.dedupe-result')?.textContent ?? ''
+      result.errorText = document.querySelector('.dedupe-error')?.textContent ?? ''
+
+      button('Scan again')?.click()
+      result.rescanEmpty = await waitFor(() =>
+        [...document.querySelectorAll('.dedupe-tool h2')].some((item) => item.textContent === 'No exact duplicates found')
+      )
+      await delay(80)
+      result.rescanFocused = document.activeElement?.id === 'dedupe-summary-heading'
+      result.errors = window.__smokeErrors
+      return result
+    })()`)
+  } finally {
+    dialog.showOpenDialog = originalShowOpenDialog
+  }
+
+  const dedupeFirstIno = dedupeInode(dedupeFirstPath)
+  const dedupeSecondIno = dedupeInode(dedupeSecondPath)
+  const dedupeFiles = {
+    bothExist: dedupeFirstIno !== null && dedupeSecondIno !== null,
+    sameInode: dedupeFirstIno !== null && dedupeFirstIno === dedupeSecondIno,
+    contentPreserved: fs.existsSync(dedupeFirstPath) && fs.existsSync(dedupeSecondPath) &&
+      fs.readFileSync(dedupeFirstPath).equals(dedupePayload) &&
+      fs.readFileSync(dedupeSecondPath).equals(dedupePayload),
+    secretExists: fs.existsSync(dedupeSecretPath),
+    secretStillSeparate: dedupeInode(dedupeSecretPath) !== dedupeFirstIno,
+    entries: fs.readdirSync(dedupeDir).sort()
+  }
+
   const cleanup = {
     vaultRemoved,
     vaultFileHasPlaintext: vaultFileText.includes('smoke-secret-value'),
@@ -1531,7 +1725,7 @@ async function main() {
   }
 
   expect(ui.apiAvailable, 'preload bridge is unavailable')
-  expect(ui.cardCount === 25, `expected 25 tool cards, found ${ui.cardCount}`)
+  expect(ui.cardCount === expectedToolCount, `expected ${expectedToolCount} tool cards, found ${ui.cardCount}`)
   for (const check of ui.toolChecks) {
     expect(check.rendered, `tool "${check.name}" did not render`)
     expect(check.textLength > 10, `tool "${check.name}" rendered empty`)
@@ -1540,10 +1734,10 @@ async function main() {
   expect(ui.backupUi?.panels >= 3, 'backup tool is missing its settings panels')
   expect(ui.backupUi?.passwordFields === 2, 'backup tool is missing password confirmation')
   expect(ui.backupUi?.hasFolderPath, 'backup tool is missing its destination path')
-  expect(ui.customization?.switchCount === 31, 'manage tools did not list all switches')
-  expect(ui.customization?.afterDisableCount === 24, 'disabling a tool did not shrink the dashboard')
+  expect(ui.customization?.switchCount === 32, 'manage tools did not list all switches')
+  expect(ui.customization?.afterDisableCount === expectedToolCount - 1, 'disabling a tool did not shrink the dashboard')
   expect(ui.customization?.hiddenName, 'disabled tool remained on the dashboard')
-  expect(ui.customization?.afterEnableCount === 25, 're-enabling a tool did not restore the dashboard')
+  expect(ui.customization?.afterEnableCount === expectedToolCount, 're-enabling a tool did not restore the dashboard')
   expect(ui.customization?.restored, 're-enabled tool did not reappear')
   expect(ui.clipboard?.hasCopied, 'clipboard history did not record a copy')
   expect(ui.system?.memTotal > 0, 'system stats did not report memory')
@@ -1677,7 +1871,7 @@ async function main() {
   expect(uiRestore.notice.includes('Restored'), 'restore success message was missing')
   expect(uiRestore.storedDisabled.includes('system'), 'restored tool layout was not saved')
   expect(uiRestore.homeClass.includes('cards-large'), 'restored card size was not applied')
-  expect(uiRestore.visibleCards === 25, `restored layout shows ${uiRestore.visibleCards} cards, expected 25`)
+  expect(uiRestore.visibleCards === expectedToolCount, `restored layout shows ${uiRestore.visibleCards} cards, expected ${expectedToolCount}`)
   expect(uiRestore.systemHidden, 'restored layout did not hide the system tool')
   expect(
     uiRestore.pinnedAfter === 'true' && uiRestore.pinnedClass,
@@ -1705,7 +1899,7 @@ async function main() {
   expect(clockUi.storedCity === null, 'clock persisted a city before one was chosen')
   expect(pagesUi.tabCount === 2, `expected 2 dashboard pages, found ${pagesUi.tabCount}`)
   expect(pagesUi.workspaceSelected, 'workspace page is not selected by default')
-  expect(pagesUi.workspaceCards === 25, `workspace page shows ${pagesUi.workspaceCards} cards, expected 25`)
+  expect(pagesUi.workspaceCards === expectedToolCount, `workspace page shows ${pagesUi.workspaceCards} cards, expected ${expectedToolCount}`)
   expect(pagesUi.connectedSelected, 'clicking the Connected tab did not select it')
   expect(pagesUi.connectedCards === 6, `connected page shows ${pagesUi.connectedCards} cards, expected 6`)
   expect(/one dashboard/i.test(pagesUi.connectedHeading), 'connected page is missing its heading')
@@ -1920,7 +2114,7 @@ async function main() {
     `Bartender Aid accepted an unknown ingredient: ${pagesUi.bartenderMessage}`
   )
   expect(pagesUi.backToWorkspace, 'could not return to the workspace page')
-  expect(pagesUi.workspaceCardsAfter === 25, 'workspace cards did not return after switching back')
+  expect(pagesUi.workspaceCardsAfter === expectedToolCount, 'workspace cards did not return after switching back')
   expect(headerUi.presentHome, 'header status is missing on the dashboard')
   expect(headerUi.timeShape, 'header clock has an unexpected shape')
   expect(headerUi.dateLength > 3, 'header clock is missing its date')
@@ -1950,6 +2144,35 @@ async function main() {
   expect(vaultMenuUi.notice.includes('Context key'), 'vault menu copy did not report success')
   expect(!vaultMenuUi.leakedToHistory, 'vault menu copy leaked into clipboard history')
   expect(menuClipboard === 'context-secret-value', 'vault menu did not copy the selected secret')
+  expect(dedupePickerCalls === 1, `Dedupe folder picker was called ${dedupePickerCalls} times, expected 1`)
+  expect(dedupePlanUi.cardFound && dedupePlanUi.toolOpened, 'Dedupe tool did not open from its card')
+  expect(dedupePlanUi.folderSelected, 'Dedupe folder picker did not populate the selected folder')
+  expect(dedupePlanUi.stabilityErrorAssociated, 'Dedupe stability error is not associated with its input')
+  expect(dedupePlanUi.stabilityErrorFocused, 'Dedupe stability validation did not focus the invalid input')
+  expect(dedupePlanUi.progressAbsentOrNotLive, 'Dedupe progress panel floods assistive technology with live updates')
+  expect(dedupePlanUi.planReady, `Dedupe scan did not produce a review plan: ${dedupePlanUi.errorText}`)
+  expect(dedupePlanUi.planFocused, 'Dedupe scan completion did not focus the scan summary')
+  expect(dedupePlanUi.readOnlyPlan, 'Dedupe plan is not identified as read-only')
+  expect(dedupePlanUi.groupCount === '1' && dedupePlanUi.aliasCount === '1', 'Dedupe plan reported unexpected group totals')
+  expect(dedupePlanUi.excludedSecret, 'Dedupe plan did not exclude the duplicate secret-like file')
+  expect(dedupePlanUi.groupRegionFocusable && dedupePlanUi.aliasRegionFocusable, 'Dedupe scroll regions are not keyboard focusable')
+  expect(dedupePlanUi.selectedByDefault, 'Dedupe groups were not selected by default')
+  expect(dedupePlanUi.sourcePath === 'a-source.bin' && dedupePlanUi.aliasPath === 'b-copy.bin', 'Dedupe plan did not preserve the expected paths')
+  expect(dedupePlanUi.executeInitiallyDisabled, 'Dedupe execution was enabled before hardlink confirmation')
+  expect(dedupePlanFiles.bothExist && dedupePlanFiles.stillSeparate && dedupePlanFiles.identitiesUnchanged, 'Dedupe planning changed file identity')
+  expect(dedupePlanFiles.contentPreserved && dedupePlanFiles.secretExists && dedupePlanFiles.secretStillSeparate, 'Dedupe planning changed file contents or linked a secret')
+  expect(dedupeExecuteUi.initiallyDisabled && dedupeExecuteUi.enabledAfterConfirmation, 'Dedupe confirmation gate did not control execution')
+  expect(dedupeExecuteUi.cancelFocusedDuringExecution, 'Dedupe execution did not move focus to Cancel')
+  expect(dedupeExecuteUi.resultReady, `Dedupe execution did not verify the selected group: ${dedupeExecuteUi.errorText}`)
+  expect(dedupeExecuteUi.resultFocused, 'Dedupe completion did not focus the result heading')
+  expect(/1 aliases linked/.test(dedupeExecuteUi.resultText), 'Dedupe result did not report the linked alias')
+  expect(/not a measurement of physical free space/.test(dedupeExecuteUi.resultText), 'Dedupe result omitted the physical-space caveat')
+  expect(dedupeExecuteUi.rescanEmpty && dedupeExecuteUi.rescanFocused, 'Dedupe rescan did not verify the consolidated folder')
+  expect(dedupeFiles.bothExist && dedupeFiles.sameInode, 'Dedupe execution did not create a verified hardlink')
+  expect(dedupeFiles.contentPreserved && dedupeFiles.secretExists && dedupeFiles.secretStillSeparate, 'Dedupe execution changed content or linked a secret')
+  expect(!dedupeFiles.entries.some((entry) => entry.startsWith('.toolbox-dedupe-')), 'Dedupe left temporary hardlinks behind')
+  expect(dedupePlanUi.errors?.length === 0, `Dedupe planning renderer errors: ${dedupePlanUi.errors?.join(' | ')}`)
+  expect(dedupeExecuteUi.errors?.length === 0, `Dedupe execution renderer errors: ${dedupeExecuteUi.errors?.join(' | ')}`)
   expect(ui.rendererErrors.length === 0, `renderer errors: ${ui.rendererErrors.join(' | ')}`)
   expect(consoleErrors.length === 0, `console errors: ${consoleErrors.join(' | ')}`)
 
@@ -1979,6 +2202,11 @@ async function main() {
         headerUi,
         vaultMenuUi,
         menuClipboard,
+        dedupePickerCalls,
+        dedupePlanUi,
+        dedupePlanFiles,
+        dedupeExecuteUi,
+        dedupeFiles,
         consoleErrors,
         failures,
         userDataDir
@@ -1989,6 +2217,7 @@ async function main() {
   )
 
   await clipboard.writeText(originalClipboard).catch(() => {})
+  fs.rmSync(dedupeDir, { recursive: true, force: true })
   fs.rmSync(fileDir, { recursive: true, force: true })
   try {
     fs.rmSync(backupDir, { recursive: true, force: true })

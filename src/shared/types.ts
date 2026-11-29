@@ -1,6 +1,13 @@
 import type { InboxSnapshot, VerificationFile, VerificationProgress } from './widget-files'
 import type { KitEdit, KitFolder, KitLaunch, KitTarget, WorkspaceKit } from './workspace-kits'
 import type { PowerBatteryReading } from './power-battery'
+import type {
+  DedupeExecuteInput,
+  DedupeExecutionResult,
+  DedupePlan,
+  DedupePlanInput,
+  DedupeProgress
+} from './dedupe'
 
 export interface ClipItem {
   id: string
@@ -629,6 +636,13 @@ export interface ToolboxApi {
     run(id: string): Promise<string | null>
     progress(id: string): Promise<VerificationProgress | null>
     cancel(id: string): Promise<void>
+  }
+  dedupe: {
+    pickFolder(): Promise<string | null>
+    plan(jobId: string, input: DedupePlanInput): Promise<DedupePlan | null>
+    progress(jobId: string): Promise<DedupeProgress | null>
+    cancel(jobId: string): Promise<void>
+    execute(input: DedupeExecuteInput): Promise<DedupeExecutionResult>
   }
   workspaceKits: {
     list(): Promise<WorkspaceKit[]>
