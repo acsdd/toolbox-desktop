@@ -1,7 +1,7 @@
 {
   "name": "toolbox",
   "productName": "Toolbox",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "description": "A customizable Windows toolset",
   "author": "Alpha Team",
   "repository": {
@@ -44,7 +44,7 @@
     "asar": true,
     "compression": "maximum",
     "win": {
-      "icon": "build/icon.png",
+      "icon": "build/toolbox-desktop.ico",
       "target": [
         {
           "target": "nsis",

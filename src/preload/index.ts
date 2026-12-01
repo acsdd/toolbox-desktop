@@ -11,6 +11,7 @@ const api: ToolboxApi = {
   integration: {status:()=>ipcRenderer.invoke('integration:status')},
   aiMonitor: {check:input=>ipcRenderer.invoke('ai-monitor:check',input)},
   configuration: { services:names=>ipcRenderer.invoke('configuration:services',names) },
+  networkDx: {status:()=>ipcRenderer.invoke('networkdx:status'),locate:()=>ipcRenderer.invoke('networkdx:locate'),launch:()=>ipcRenderer.invoke('networkdx:launch')},
   diskExplorer: {pickFolder:()=>ipcRenderer.invoke('disk-explorer:pick-folder'),scan:path=>ipcRenderer.invoke('disk-explorer:scan',path),capacity:path=>ipcRenderer.invoke('disk-explorer:capacity',path)},
   downloadsInbox: {
     refresh: () => ipcRenderer.invoke('downloads-inbox:refresh'),
@@ -39,6 +40,18 @@ const api: ToolboxApi = {
     execute: input => ipcRenderer.invoke('dedupe:execute', input)
   },
   powerBattery: { read: () => ipcRenderer.invoke('power-battery:read') },
+  companions: {
+    list: () => ipcRenderer.invoke('companions:list'),
+    pick: () => ipcRenderer.invoke('companions:pick'),
+    install: path => ipcRenderer.invoke('companions:install', path),
+    installBundled: () => ipcRenderer.invoke('companions:install-bundled', 'modelfarm'),
+    activate: id => ipcRenderer.invoke('companions:activate', id),
+    deactivate: id => ipcRenderer.invoke('companions:deactivate', id),
+    uninstall: id => ipcRenderer.invoke('companions:uninstall', id),
+    mount: (id, bounds) => ipcRenderer.invoke('companions:mount', id, bounds),
+    resize: (id, bounds) => ipcRenderer.invoke('companions:resize', id, bounds),
+    unmount: id => ipcRenderer.invoke('companions:unmount', id)
+  },
   reminders: {list:()=>ipcRenderer.invoke('reminders:list'),add:input=>ipcRenderer.invoke('reminders:add',input),remove:id=>ipcRenderer.invoke('reminders:remove',id)},
   projects: { pickFolder: () => ipcRenderer.invoke('projects:pick-folder'), list: path => ipcRenderer.invoke('projects:list', path), fetch:path => ipcRenderer.invoke('projects:fetch',path) },
   diagnostics: { run: input => ipcRenderer.invoke('diagnostics:run', input), incident: includeEvents => ipcRenderer.invoke('diagnostics:incident', includeEvents), emailDraft: input => ipcRenderer.invoke('diagnostics:email-draft', input), sendEmail: input => ipcRenderer.invoke('diagnostics:send-email', input) },

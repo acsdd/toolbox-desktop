@@ -5742,4 +5742,110 @@ code {
 :root[data-theme] :is(.player-button,.terminal-button){background:linear-gradient(160deg,#ffffff20,transparent),var(--panel-raised);color:var(--text);border-color:var(--border)}
 :root[data-theme] :is(.player-button.active,.terminal-button.active){color:var(--text);border-color:var(--theme-accent)}
 :root[data-theme="day"] .card-open{color:color-mix(in srgb,var(--accent) 50%,#19261e)}
-:root[data-theme="day"] .player-button.playing .player-button-sub{color:#285e46}
+:root[data-theme="day"] .player-button.playing .player-button-sub{color:#285e6b}
+
+.networkdx-launch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-raised);
+}
+
+.networkdx-launch > div:first-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.networkdx-launch small {
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.networkdx-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .networkdx-launch {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.companion-surface {
+  padding: 0;
+  overflow: hidden;
+}
+
+.companion-view {
+  position: relative;
+  width: 100%;
+  height: min(68vh, 760px);
+  min-height: 440px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.companion-view-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.companions-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.companions-actions,
+.companion-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.companions-actions {
+  justify-content: space-between;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.companion-row-actions {
+  justify-content: flex-end;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 720px) {
+  .companion-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .companion-row-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

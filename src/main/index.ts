@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, protocol, screen, session, shell, WebContentsView } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runDiagnostic, collectIncident } from './services/diagnostics'
@@ -11,6 +11,15 @@ import { initReminders, listReminders, addReminder, removeReminder, stopReminder
 import { clipboardHistory } from './services/clipboard-history'
 import { registerDesktopWidgetIpc } from './services/desktop-widget-ipc'
 import { registerDedupeIpc } from './services/dedupe-ipc'
+import { createNetworkDxLauncher } from './services/networkdx'
+import { registerElectronNetworkDxIpc } from './services/networkdx-electron'
+import { registerElectronCompanionIpc } from './services/companion-electron'
+import { createMcpCompanionControl } from './services/companion-control'
+import { COMPANION_PROTOCOL_SCHEME, createCompanionHost } from './services/companion-host'
+import type { CompanionHost, CompanionSession, CompanionView } from './services/companion-host'
+import { createCompanionService } from './services/companions'
+import { createDesktopCompanionMarketplace } from './services/companion-marketplace'
+import { acquirePrimaryInstance, focusExistingWindow } from './services/single-instance'
 import { getProcesses, getSystemStats } from './services/system-info'
 import { listFiles, organizeFolder } from './services/file-organizer'
 import { addSecret, copySecret, listSecrets, removeSecret } from './services/vault'
@@ -97,6 +106,12 @@ import {
 
 let restoreBounds: { bounds: Electron.Rectangle; maximized: boolean } | null = null
 let playerMiniRestore: { bounds: Electron.Rectangle; maximized: boolean } | null = null
+let companionHost: CompanionHost | null = null
+
+const primaryInstance = acquirePrimaryInstance(app)
+app.on('second-instance', () => focusExistingWindow(BrowserWindow.getAllWindows()[0]))
+
+protocol.registerSchemesAsPrivileged([COMPANION_PROTOCOL_SCHEME])
 
 function setPlayerMiniWindow(window: BrowserWindow, active: boolean, width?: unknown): void {
   if (active) {
@@ -171,6 +186,38 @@ function registerIpc(): void {
   const rendererUrl = process.env['ELECTRON_RENDERER_URL'] ?? pathToFileURL(join(__dirname, '../renderer/index.html')).href
   registerDesktopWidgetIpc(rendererUrl)
   registerDedupeIpc(rendererUrl)
+  const networkDx = createNetworkDxLauncher({
+    localAppData: process.env['LOCALAPPDATA'] || join(app.getPath('home'), 'AppData', 'Local'),
+    statePath: join(app.getPath('userData'), 'networkdx.json'),
+    launch: async path => {
+      const error = await shell.openPath(path)
+      if (error) throw new Error(`Could not open NetworkDX: ${error}`)
+    }
+  })
+  registerElectronNetworkDxIpc(rendererUrl, networkDx)
+  const companionStagingRoot = join(app.getPath('userData'), 'companions', 'staging')
+  const companionService = createCompanionService({
+    statePath: join(app.getPath('userData'), 'companions', 'state.json'),
+    installRoot: join(app.getPath('userData'), 'companions', 'installed'),
+    stagingRoot: companionStagingRoot,
+    quarantineRoot: join(app.getPath('userData'), 'companions', 'quarantine'),
+    artifactRoot: join(app.getPath('userData'), 'companions', 'artifacts'),
+    host: { version: app.getVersion(), capabilities: ['toolbox-control'] },
+    verifierOptions: {}
+  })
+  companionHost = createCompanionHost({
+    service: companionService,
+    preloadPath: join(__dirname, '../preload/companion.js'),
+    control: createMcpCompanionControl(),
+    createSession: partition => session.fromPartition(partition) as unknown as CompanionSession,
+    createView: ({ webPreferences }) => new WebContentsView({ webPreferences }) as unknown as CompanionView
+  })
+  const companionMarketplace = createDesktopCompanionMarketplace({
+    stagingRoot: companionStagingRoot,
+    host: { application: 'toolbox-desktop', version: app.getVersion(), capabilities: ['toolbox-control'] },
+    service: companionService
+  })
+  registerElectronCompanionIpc(rendererUrl, companionService, companionMarketplace, companionHost)
   ipcMain.handle('integration:status', () => integrationStatus())
   ipcMain.handle('ai-monitor:check', (_event, input:unknown) => inspectAiEndpoint(input))
   ipcMain.handle('configuration:services', (_event, names:unknown) => snapshotServices(names))
@@ -409,6 +456,7 @@ function createWindow(): void {
   })
 
   window.on('closed', () => {
+    companionHost?.closeAll()
     if (process.platform !== 'darwin') app.quit()
   })
 
@@ -419,33 +467,36 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
-  app.setAppUserModelId('com.alpha.toolbox')
-  clipboardHistory.start()
-  registerIpc()
-  createWindow()
-  void initMail()
-  void initGitHub()
-  void initFeeds()
-  void initMarkets()
-  void initBartender()
-  void initShortcuts()
-  void initReminders().catch(() => {})
-  void loadModelFarmPrefs()
+if (primaryInstance) {
+  app.whenReady().then(() => {
+    app.setAppUserModelId('com.alpha.toolbox')
+    clipboardHistory.start()
+    registerIpc()
+    createWindow()
+    void initMail()
+    void initGitHub()
+    void initFeeds()
+    void initMarkets()
+    void initBartender()
+    void initShortcuts()
+    void initReminders().catch(() => {})
+    void loadModelFarmPrefs()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-})
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
 
-app.on('before-quit', () => {
-  stopReminders()
-  clipboardHistory.stop()
-  stopMail()
-  stopGitHub()
-  stopArtistWave()
-})
+  app.on('before-quit', () => {
+    companionHost?.closeAll()
+    stopReminders()
+    clipboardHistory.stop()
+    stopMail()
+    stopGitHub()
+    stopArtistWave()
+  })
+}

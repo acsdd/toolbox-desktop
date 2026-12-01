@@ -1,4 +1,6 @@
 import type { InboxSnapshot, VerificationFile, VerificationProgress } from './widget-files'
+import type { CompanionBounds, CompanionInfo } from './companions'
+import type { NetworkDxLaunchResult, NetworkDxStatus } from './networkdx'
 import type { KitEdit, KitFolder, KitLaunch, KitTarget, WorkspaceKit } from './workspace-kits'
 import type { PowerBatteryReading } from './power-battery'
 import type {
@@ -625,6 +627,7 @@ export interface ToolboxApi {
   integration: { status(): Promise<IntegrationStatus> }
   aiMonitor: { check(input:{kind:'ollama'|'lmstudio';url:string}): Promise<AiEndpointResult> }
   configuration: { services(names:string): Promise<ServiceSnapshot> }
+  networkDx: { status(): Promise<NetworkDxStatus>; locate(): Promise<NetworkDxStatus>; launch(): Promise<NetworkDxLaunchResult> }
   diskExplorer: { pickFolder(): Promise<string | null>; scan(path:string): Promise<DiskScan>; capacity(path:string): Promise<{total:number;free:number}> }
   downloadsInbox: {
     refresh(): Promise<InboxSnapshot>
@@ -653,6 +656,18 @@ export interface ToolboxApi {
     open(id: string): Promise<KitLaunch[]>
   }
   powerBattery: { read(): Promise<PowerBatteryReading> }
+  companions: {
+    list(): Promise<CompanionInfo[]>
+    pick(): Promise<string | null>
+    install(path: string): Promise<CompanionInfo>
+    installBundled(): Promise<CompanionInfo>
+    activate(id: string): Promise<CompanionInfo>
+    deactivate(id: string): Promise<void>
+    uninstall(id: string): Promise<void>
+    mount(id: string, bounds: CompanionBounds): Promise<void>
+    resize(id: string, bounds: CompanionBounds): Promise<void>
+    unmount(id: string): Promise<void>
+  }
   reminders: { list(): Promise<ToolboxReminder[]>; add(input: {name:string;dueAt:number;repeat:ToolboxReminder['repeat']}): Promise<ToolboxReminder[]>; remove(id:string): Promise<ToolboxReminder[]> }
   projects: { pickFolder(): Promise<string | null>; list(path:string): Promise<ProjectStatus[]>; fetch(path:string): Promise<void> }
   diagnostics: { run(input: DiagnosticCheck): Promise<DiagnosticResult>; incident(includeEvents: boolean): Promise<IncidentSnapshot>; emailDraft(input: {recipient: string; subject: string; body: string}): Promise<void>; sendEmail(input: {recipient: string; subject: string; body: string}): Promise<{recipient:string}> }

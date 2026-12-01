@@ -15,4 +15,6 @@ export interface ToolDefinition {
   fullPage?: boolean
   component: ComponentType
   userTool?: boolean
+  /** Hosted in an isolated native WebContentsView instead of the React renderer. */
+  companion?: boolean
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { DiagnosticCheck, DiagnosticResult } from '@shared/types'
+import type { NetworkDxStatus } from '@shared/networkdx'
 import type { ToolDefinition } from '../types'
 
 type SavedCheck = DiagnosticCheck & { id: string; name: string; last?: DiagnosticResult; previous?: DiagnosticResult; lastGood?: DiagnosticResult }
@@ -15,7 +16,15 @@ function NetworkTool() {
   const [port,setPort] = useState('')
   const [busy,setBusy] = useState<string | null>(null)
   const [error,setError] = useState('')
+  const [networkDx,setNetworkDx] = useState<NetworkDxStatus | null>(null)
+  const [networkDxBusy,setNetworkDxBusy] = useState(false)
+  const [networkDxError,setNetworkDxError] = useState('')
   useEffect(() => { try { localStorage.setItem(KEY,JSON.stringify(checks)) } catch { setError('Could not save checks on this device.') } }, [checks])
+  useEffect(() => {
+    let alive = true
+    window.api.networkDx.status().then(status => { if (alive) setNetworkDx(status) }).catch(cause => { if (alive) setNetworkDxError(cause instanceof Error ? cause.message : String(cause)) })
+    return () => { alive = false }
+  }, [])
   function save(next: SavedCheck[]) { setChecks(next) }
   function add() {
     if (!target.trim()) { setError('Enter a host or URL.'); return }
@@ -31,8 +40,25 @@ function NetworkTool() {
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { setBusy(null) }
   }
+  async function locateNetworkDx() {
+    setNetworkDxBusy(true); setNetworkDxError('')
+    try { setNetworkDx(await window.api.networkDx.locate()) }
+    catch (cause) { setNetworkDxError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setNetworkDxBusy(false) }
+  }
+  async function launchNetworkDx() {
+    setNetworkDxBusy(true); setNetworkDxError('')
+    try { await window.api.networkDx.launch(); setNetworkDx(await window.api.networkDx.status()) }
+    catch (cause) { setNetworkDxError(cause instanceof Error ? cause.message : String(cause)) }
+    finally { setNetworkDxBusy(false) }
+  }
   return <div className="diagnostic-tool">
     <p className="diagnostic-intro">Save checks for services you choose. Tests run only when you click Run.</p>
+    <section className="networkdx-launch" aria-label="NetworkDX workbench">
+      <div><strong>NetworkDX workbench</strong><small>{networkDx?.available ? `${networkDx.source === 'portable' ? 'Portable copy' : 'Installed'} · ${networkDx.path}` : networkDx?.source === 'portable' ? 'The selected portable copy is missing. Locate NetworkDX to choose it again.' : 'Not found. Install NetworkDX or locate a portable workbench.'}</small></div>
+      <div className="networkdx-actions"><button className="primary-button" type="button" disabled={networkDxBusy || !networkDx?.available} onClick={()=>void launchNetworkDx()}>{networkDxBusy?'Opening…':'Open NetworkDX'}</button><button className="ghost-button" type="button" disabled={networkDxBusy} onClick={()=>void locateNetworkDx()}>Locate NetworkDX</button></div>
+    </section>
+    {networkDxError && <p className="error-text" role="alert">{networkDxError}</p>}
     <div className="diagnostic-form">
       <label>Name <input value={name} maxLength={80} onChange={event=>setName(event.target.value)} placeholder="e.g. Navidrome" /></label>
       <label>Check <select value={kind} onChange={event=>setKind(event.target.value as DiagnosticCheck['kind'])}><option value="tcp">TCP port</option><option value="dns">DNS lookup</option><option value="http">Web endpoint</option></select></label>

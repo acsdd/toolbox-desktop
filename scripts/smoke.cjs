@@ -828,17 +828,6 @@ async function main() {
     await delay(450)
 
     await openCard('Bartender Aid')
-    result.bartenderTool = Boolean(document.querySelector('.linked-tool.bartender-tool'))
-    result.bartenderLaunch = Boolean(
-      document.querySelector(
-        '.bartender-tool .linked-actions .ghost-button, .bartender-tool .linked-intro .primary-button'
-      )
-    )
-    result.bartenderChips = document.querySelectorAll('.bartender-chips .chip-button').length
-    result.bartenderSelected =
-      document.querySelector('.bartender-picker .linked-panel-head span:last-child')?.textContent ??
-      ''
-
     try {
       result.bartenderStatus = await window.api.bartender.status()
       result.bartenderCached =
@@ -847,6 +836,23 @@ async function main() {
     } catch (cause) {
       result.bartenderMessage = String(cause?.message ?? cause)
     }
+
+    // The card restores its cache in an effect. Wait for that rendered state
+    // instead of sampling the initial "Reading your bar..." placeholder.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      result.bartenderChips = document.querySelectorAll('.bartender-chips .chip-button').length
+      result.bartenderSelected =
+        document.querySelector('.bartender-picker .linked-panel-head span:last-child')?.textContent ??
+        ''
+      if (result.bartenderChips === 3 && /2 selected/i.test(result.bartenderSelected)) break
+      await delay(300)
+    }
+    result.bartenderTool = Boolean(document.querySelector('.linked-tool.bartender-tool'))
+    result.bartenderLaunch = Boolean(
+      document.querySelector(
+        '.bartender-tool .linked-actions .ghost-button, .bartender-tool .linked-intro .primary-button'
+      )
+    )
 
     try {
       await window.api.bartender.match([])

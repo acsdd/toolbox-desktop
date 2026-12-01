@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { UserToolError, UserToolMeta } from '@shared/types'
 import type { UpdateCheckResult } from '@shared/types'
+import type { CompanionInfo } from '@shared/companions'
+import { CompanionView } from './components/CompanionView'
+import { mergeCompanionTools } from './companion-tools'
 import { Icon } from './components/Icon'
 import type { IconName } from './components/Icon'
 import { HeaderStatus } from './components/HeaderStatus'
@@ -12,7 +15,7 @@ import { tools } from './tools/registry'
 import type { ToolDefinition } from './tools/types'
 import { UserToolView } from './user-tools/UserToolView'
 import { ArtistWavePage } from './tools/artistwave/ArtistWavePage'
-import familyMark from './assets/toolbox-mark.svg'
+import familyMark from './assets/toolbox-mascot.png'
 import {
   CARD_SIZE_KEY,
   COMPACT_KEY,
@@ -31,7 +34,7 @@ import { relativeTime } from './lib/format'
 
 const BUILT_IN_IDS = tools.map((tool) => tool.id)
 const THEMES = [
-  ['night', 'Night'], ['day', 'Day'], ['bright-night', 'Bright Night'], ['ocean', 'Ocean'], ['plum', 'Plum'],
+  ['night', 'Night'], ['day', 'Day'], ['neon', 'Neon'], ['bright-night', 'Bright Night'], ['ocean', 'Ocean'], ['plum', 'Plum'],
   ['bugs', 'Bugs Bunny'], ['daffy', 'Daffy Duck'], ['tweety', 'Tweety'], ['sylvester', 'Sylvester'],
   ['taz', 'Tasmanian Devil'], ['roadrunner', 'Road Runner']
 ] as const
@@ -119,6 +122,8 @@ function App() {
   const [userTools, setUserTools] = useState<UserToolMeta[]>([])
   const [userToolErrors, setUserToolErrors] = useState<UserToolError[]>([])
   const [userToolsLoaded, setUserToolsLoaded] = useState(false)
+  const [companions, setCompanions] = useState<CompanionInfo[]>([])
+  const [companionError, setCompanionError] = useState<string | null>(null)
   const [compact, setCompact] = useState(() => localStorage.getItem(COMPACT_KEY) === '1')
   const [playerMini, setPlayerMini] = useState(false)
   const [hostWidget, setHostWidget] = useState<string | null>(null)
@@ -249,6 +254,47 @@ function App() {
     void loadUserTools()
   }, [loadUserTools])
 
+  const loadCompanions = useCallback(async () => {
+    try {
+      setCompanions(await window.api.companions.list())
+      setCompanionError(null)
+    } catch (cause) {
+      setCompanionError(errorMessage(cause))
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadCompanions()
+  }, [loadCompanions])
+
+  const installCompanion = useCallback(async (path: string) => {
+    const installed = await window.api.companions.install(path)
+    await loadCompanions()
+    return installed
+  }, [loadCompanions])
+
+  const installBundledModelFarm = useCallback(async () => {
+    const installed = await window.api.companions.installBundled()
+    await loadCompanions()
+    return installed
+  }, [loadCompanions])
+
+  const activateCompanion = useCallback(async (id: string) => {
+    const activated = await window.api.companions.activate(id)
+    await loadCompanions()
+    return activated
+  }, [loadCompanions])
+
+  const deactivateCompanion = useCallback(async (id: string) => {
+    await window.api.companions.deactivate(id)
+    await loadCompanions()
+  }, [loadCompanions])
+
+  const uninstallCompanion = useCallback(async (id: string) => {
+    await window.api.companions.uninstall(id)
+    await loadCompanions()
+  }, [loadCompanions])
+
   const allTools = useMemo<ToolDefinition[]>(() => {
     const installed = userTools.map((meta, index) => ({
       id: meta.id,
@@ -261,8 +307,8 @@ function App() {
       component: () => <UserToolView tool={meta} />
     }))
 
-    return [...tools, ...installed]
-  }, [userTools])
+    return mergeCompanionTools([...tools, ...installed], companions, () => () => null)
+  }, [userTools, companions])
 
   const visibleTools = useMemo(
     () => allTools.filter((tool) => !disabled.includes(tool.id)),
@@ -470,11 +516,11 @@ function App() {
                 onClick={() => (view.kind === 'terminal' ? setView({ kind: 'home' }) : openTerminal())}
                 aria-pressed={view.kind === 'terminal'}
                 title={view.kind === 'terminal' ? 'Close Terminal' : 'Open Terminal command bar'}
-                aria-label="Terminal"
+                aria-label={view.kind === 'terminal' ? 'Close Terminal' : 'Open Terminal'}
               >
                 <Icon name="terminal" size={18} />
                 <span className="player-button-copy">
-                  <span className="player-button-label">Terminal</span>
+                  <span className="player-button-label">Open Terminal</span>
                   <span className="player-button-sub">Command bar</span>
                 </span>
               </button>
@@ -593,6 +639,13 @@ function App() {
                         onUpdateSource={setUpdateSource}
                         onCheckUpdates={() => void checkUpdates(updateSource)}
                         onOpenUpdate={openUpdate}
+                        companions={companions}
+                        companionError={companionError}
+                        onInstallCompanion={installCompanion}
+                        onInstallBundledModelFarm={installBundledModelFarm}
+                        onActivateCompanion={activateCompanion}
+                        onDeactivateCompanion={deactivateCompanion}
+                        onUninstallCompanion={uninstallCompanion}
                       />
                     )}
 
@@ -970,6 +1023,13 @@ interface SettingsProps {
   onUpdateSource: (value: string) => void
   onCheckUpdates: () => void
   onOpenUpdate: (url: string) => void
+  companions: CompanionInfo[]
+  companionError: string | null
+  onInstallCompanion: (path: string) => Promise<CompanionInfo>
+  onInstallBundledModelFarm: () => Promise<CompanionInfo>
+  onActivateCompanion: (id: string) => Promise<CompanionInfo>
+  onDeactivateCompanion: (id: string) => Promise<void>
+  onUninstallCompanion: (id: string) => Promise<void>
 }
 
 function Settings({
@@ -984,7 +1044,14 @@ function Settings({
   update,
   onUpdateSource,
   onCheckUpdates,
-  onOpenUpdate
+  onOpenUpdate,
+  companions,
+  companionError,
+  onInstallCompanion,
+  onInstallBundledModelFarm,
+  onActivateCompanion,
+  onDeactivateCompanion,
+  onUninstallCompanion
 }: SettingsProps) {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -1024,6 +1091,20 @@ function Settings({
       return result.installed
         ? 'Example tool installed. It is on your dashboard now.'
         : 'The example tool is already installed.'
+    })
+
+  const installCompanion = () =>
+    runAction(async () => {
+      const path = await window.api.companions.pick()
+      if (!path) return null
+      const installed = await onInstallCompanion(path)
+      return `${installed.name} installed. Activate it when you are ready.`
+    })
+
+  const installModelFarm = () =>
+    runAction(async () => {
+      const installed = await onInstallBundledModelFarm()
+      return `${installed.name} installed. Activate it when you are ready.`
     })
 
   const userToolCount = allTools.filter((tool) => tool.userTool).length
@@ -1072,6 +1153,77 @@ function Settings({
           )
         })}
       </div>
+
+      <section className="settings-section">
+        <div className="settings-section-head">
+          <h2>Signed companions</h2>
+          <p>
+            Companions run in an isolated, network-blocked view. Installing never activates one;
+            activate it explicitly when you trust the signed package.
+          </p>
+        </div>
+        <div className="companions-panel">
+          <div className="companions-actions">
+            <button className="ghost-button" onClick={installModelFarm} disabled={busy}>
+              <Icon name="download" size={15} />
+              Install Model Farm
+            </button>
+            <button className="ghost-button" onClick={installCompanion} disabled={busy}>
+              <Icon name="download" size={15} />
+              Install signed companion
+            </button>
+            <span>{companions.length} installed</span>
+          </div>
+          {companionError && <p className="error-text">{companionError}</p>}
+          {companions.map((companion) => (
+            <div className="settings-row companion-row" key={companion.id}>
+              <span className="tool-icon small"><Icon name="spark" size={18} /></span>
+              <div className="settings-copy">
+                <strong>
+                  {companion.name}
+                  <span className="row-badge">{companion.active ? 'Active' : 'Inactive'}</span>
+                </strong>
+                <span>v{companion.version} · Signed by {companion.signature.keyId}</span>
+              </div>
+              <div className="companion-row-actions">
+                {companion.active ? (
+                  <button
+                    className="ghost-button small"
+                    disabled={busy}
+                    onClick={() => void runAction(async () => {
+                      await onDeactivateCompanion(companion.id)
+                      return `${companion.name} deactivated.`
+                    })}
+                  >
+                    Deactivate
+                  </button>
+                ) : (
+                  <button
+                    className="ghost-button small"
+                    disabled={busy}
+                    onClick={() => void runAction(async () => {
+                      await onActivateCompanion(companion.id)
+                      return `${companion.name} activated.`
+                    })}
+                  >
+                    Activate
+                  </button>
+                )}
+                <button
+                  className="ghost-button small danger-button"
+                  disabled={busy}
+                  onClick={() => void runAction(async () => {
+                    await onUninstallCompanion(companion.id)
+                    return `${companion.name} uninstalled.`
+                  })}
+                >
+                  Uninstall
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="settings-section">
         <div className="settings-section-head">
@@ -1233,8 +1385,8 @@ function ToolPage({ tool, onBack }: ToolPageProps) {
         </div>
       </div>
 
-      <section className="tool-surface">
-        <ToolView />
+      <section className={`tool-surface ${tool.companion ? 'companion-surface' : ''}`}>
+        {tool.companion ? <CompanionView id={tool.id} /> : <ToolView />}
       </section>
     </div>
   )

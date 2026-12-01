@@ -12,7 +12,15 @@ export default defineConfig({
     ]
   },
   preload: {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    build: {
+      rolldownOptions: {
+        input: {
+          index: resolve('src/preload/index.ts'),
+          companion: resolve('src/preload/companion.ts')
+        }
+      }
+    }
   },
   renderer: {
     resolve: {
