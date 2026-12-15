@@ -1,9 +1,9 @@
 import { runDiagnostic } from './diagnostics'
 import type { IntegrationStatus } from '../../shared/types'
 
-/** Read-only probes of the local test setup; never access AstrLink's private data. */
+/** Read-only probes of the local test setup; never access JMB's private data. */
 export async function integrationStatus(): Promise<IntegrationStatus> {
-  const gateway = runDiagnostic({kind:'tcp',target:'127.0.0.1',port:7770})
+  const gateway = runDiagnostic({kind:'tcp',target:'127.0.0.1',port:8100})
   let router: IntegrationStatus['router'] = 'unavailable'
   let toolCount: number | null = null
   try {
